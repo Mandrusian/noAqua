@@ -108,6 +108,7 @@ func printUsage() {
       noaqua listen [--port 7770]
       noaqua unlisten
       noaqua stop
+      noaqua immerse [on|off|toggle] [--json]
       noaqua demo [--host 127.0.0.1] [--port 7770]
       noaqua startx [wm] [--display :99] [--geom WxH] [--port 7770] [--ssh user@host] [--docker container]
       noaqua startzui [args...] [--display :99] [--geom WxH] [--port 7770] [--ssh user@host] [--docker container]
@@ -329,6 +330,13 @@ func run() throws {
 
     case "stop", "unlisten":
         let resp = try sendRPC(method: "listen.stop")
+        try printResponse(resp, asJSON: asJSON)
+
+    case "immerse":
+        try ensureAppRunning()
+        let pos = positionalArgs(rest, valueFlags: [], boolFlags: ["--json"])
+        let mode = pos.first ?? "toggle"
+        let resp = try sendRPC(method: "window.immerse", params: ["mode": .string(mode)])
         try printResponse(resp, asJSON: asJSON)
 
     case "demo":

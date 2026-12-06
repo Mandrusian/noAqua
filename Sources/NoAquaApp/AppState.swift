@@ -15,6 +15,8 @@ public final class AppState: ObservableObject {
     @Published public var statusMessage: String = "Ready"
     @Published public var showSidebar: Bool = true
     @Published public var showSettingsPopover: Bool = false
+    @Published public var isImmersive: Bool = false
+    @Published public var showImmersiveHint: Bool = false
 
     public let metalController = MetalDisplayController()
     public let embeddedApps = EmbeddedAppManager()
@@ -22,6 +24,15 @@ public final class AppState: ObservableObject {
     private var listener: DisplayListener?
     private var controlServer: ControlSocketServer?
     private var demoClient: DemoClient?
+
+    private var savedFrame: NSRect?
+    private var savedLevel: NSWindow.Level?
+    private var savedSidebarVisible: Bool = true
+    private var savedTitleVisibility: NSWindow.TitleVisibility?
+    private var savedTitlebarTransparent: Bool = false
+    private var savedCollectionBehavior: NSWindow.CollectionBehavior?
+    private var localKeyMonitor: Any?
+    private var hintWorkItem: DispatchWorkItem?
 
     public init() {
         listener = DisplayListener(delegate: self) { [weak self] active, err in
@@ -103,6 +114,99 @@ public final class AppState: ObservableObject {
             stopDemo()
         } else {
             startDemo()
+        }
+    }
+
+    public func toggleImmersive() {
+        setImmersive(!isImmersive)
+    }
+
+    public func setImmersive(_ enabled: Bool) {
+        guard enabled != isImmersive else { return }
+        guard let window = NSApp.windows.first(where: { $0.isVisible }) ?? NSApp.windows.first else {
+            return
+        }
+
+        if enabled {
+            savedFrame = window.frame
+            savedLevel = window.level
+            savedSidebarVisible = showSidebar
+            savedTitleVisibility = window.titleVisibility
+            savedTitlebarTransparent = window.titlebarAppearsTransparent
+            savedCollectionBehavior = window.collectionBehavior
+
+            isImmersive = true
+            showSidebar = false
+            window.toolbar?.isVisible = false
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.standardWindowButton(.closeButton)?.isHidden = true
+            window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            window.standardWindowButton(.zoomButton)?.isHidden = true
+
+            NSApp.presentationOptions = [.hideDock, .hideMenuBar]
+            let targetScreen = window.screen ?? NSScreen.main ?? NSScreen.screens.first
+            window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 1)
+            window.collectionBehavior.insert([.canJoinAllSpaces, .stationary])
+            if let screen = targetScreen {
+                window.setFrame(screen.frame, display: true, animate: false)
+                let scale = UInt8(max(1, Int(screen.backingScaleFactor)))
+                activeSession?.sendResize(width: Int(screen.frame.width), height: Int(screen.frame.height), scale: scale)
+            }
+
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.async { [weak self, weak window] in
+                if let mtk = self?.metalController.mtkView {
+                    window?.makeFirstResponder(mtk)
+                }
+            }
+
+            if localKeyMonitor == nil {
+                localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    let mods = event.modifierFlags.intersection([.control, .option, .command])
+                    if mods == [.control, .option, .command] && (event.keyCode == 3 || event.keyCode == 53) {
+                        Task { @MainActor in
+                            self?.setImmersive(false)
+                        }
+                        return nil
+                    }
+                    return event
+                }
+            }
+
+            hintWorkItem?.cancel()
+            showImmersiveHint = true
+            let work = DispatchWorkItem { [weak self] in
+                self?.showImmersiveHint = false
+            }
+            hintWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+        } else {
+            hintWorkItem?.cancel()
+            hintWorkItem = nil
+            showImmersiveHint = false
+            if let monitor = localKeyMonitor {
+                NSEvent.removeMonitor(monitor)
+                localKeyMonitor = nil
+            }
+
+            NSApp.presentationOptions = []
+            window.level = savedLevel ?? .normal
+            if let behavior = savedCollectionBehavior {
+                window.collectionBehavior = behavior
+            }
+            window.titleVisibility = savedTitleVisibility ?? .visible
+            window.titlebarAppearsTransparent = savedTitlebarTransparent
+            window.standardWindowButton(.closeButton)?.isHidden = false
+            window.standardWindowButton(.miniaturizeButton)?.isHidden = false
+            window.standardWindowButton(.zoomButton)?.isHidden = false
+            window.toolbar?.isVisible = true
+            if let frame = savedFrame {
+                window.setFrame(frame, display: true, animate: false)
+            }
+            showSidebar = savedSidebarVisible
+            isImmersive = false
         }
     }
 
@@ -202,6 +306,7 @@ public final class AppState: ObservableObject {
                 "listening": .bool(isListening),
                 "port": .int(Int(listenPort)),
                 "demoRunning": .bool(isDemoRunning),
+                "immersive": .bool(isImmersive),
                 "activeSessionID": activeSession.map { .string($0.id) } ?? .null,
                 "sessions": .array(sessList),
                 "embeddedApps": .array(appList),
@@ -233,6 +338,18 @@ public final class AppState: ObservableObject {
                 "prompted": .bool(true),
                 "note": .string("macOS TCC requires approving permissions in System Settings")
             ]))
+
+        case "window.immerse":
+            let mode = (params["mode"]?.stringValue ?? "toggle").lowercased()
+            switch mode {
+            case "on", "true", "1":
+                setImmersive(true)
+            case "off", "false", "0":
+                setImmersive(false)
+            default:
+                toggleImmersive()
+            }
+            return .success(id: req.id, result: .object(["immersive": .bool(isImmersive)]))
 
         case "listen.start":
             let port = params["port"]?.intValue.map { UInt16(max(1, min(65535, $0))) } ?? listenPort

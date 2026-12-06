@@ -10,6 +10,7 @@ public struct MainWindowView: View {
     @State private var copiedCommand = false
     @State private var customAppName = ""
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var hoveringTopExit = false
 
     public init(state: AppState) {
         self.state = state
@@ -59,10 +60,19 @@ public struct MainWindowView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 96)
+
+                Button(action: { state.toggleImmersive() }) {
+                    Label(state.isImmersive ? "Exit Immersive" : "Immersive", systemImage: "rectangle.inset.filled")
+                }
+                .help("Take over entire screen as your WM (⌃⌥⌘F)")
             }
         }
+        .toolbar(state.isImmersive ? .hidden : .visible, for: .windowToolbar)
         .onChange(of: state.showSidebar) { _, visible in
-            columnVisibility = visible ? .all : .detailOnly
+            columnVisibility = (visible && !state.isImmersive) ? .all : .detailOnly
+        }
+        .onChange(of: state.isImmersive) { _, immersive in
+            columnVisibility = (state.showSidebar && !immersive) ? .all : .detailOnly
         }
     }
 
@@ -208,9 +218,44 @@ public struct MainWindowView: View {
             }
 
             EmbeddedWindowLayer(manager: embeddedApps)
+
+            if state.isImmersive && state.showImmersiveHint {
+                VStack {
+                    Text("Immersive Mode — ⌃⌥⌘F or ⌃⌥⌘Esc to exit")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.75), in: Capsule())
+                        .padding(.top, 16)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
+            if state.isImmersive {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button("Exit Immersive (⌃⌥⌘F)") {
+                            state.setImmersive(false)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .opacity(hoveringTopExit ? 0.92 : 0.08)
+                        .padding(10)
+                        .onHover { inside in
+                            hoveringTopExit = inside
+                        }
+                    }
+                    Spacer()
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: NSColor(red: 0.075, green: 0.080, blue: 0.095, alpha: 1.0)))
+        .ignoresSafeArea(edges: state.isImmersive ? .all : [])
     }
 
     private var emptyStateOverlay: some View {

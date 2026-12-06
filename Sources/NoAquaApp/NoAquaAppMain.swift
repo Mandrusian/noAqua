@@ -11,6 +11,10 @@ final class NoAquaAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        NSApp.presentationOptions = []
+    }
 }
 
 @main
@@ -35,6 +39,11 @@ struct NoAquaApplication: App {
                     state.toggleDemo()
                 }
                 .keyboardShortcut("d", modifiers: [.command])
+
+                Button(state.isImmersive ? "Exit Immersive Mode" : "Enter Immersive Mode") {
+                    state.toggleImmersive()
+                }
+                .keyboardShortcut("f", modifiers: [.control, .option, .command])
 
                 Divider()
 
