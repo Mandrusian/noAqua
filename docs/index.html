@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>noAqua — Native macOS WM &amp; DE Display Host</title>
+<meta name="description" content="Run Linux, container, or VM window managers and desktop environments inside a Metal-accelerated macOS window without XQuartz, embed live macOS .app windows, and automate everything via CLI.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="noAqua — Native macOS WM &amp; DE Display Host">
+<meta property="og:description" content="Stream any WM/DE into a native Metal macOS window without XQuartz, embed macOS .apps, and control sessions from the CLI.">
+<meta property="og:url" content="https://random.mandrusia.tech/">
+<link rel="canonical" href="https://random.mandrusia.tech/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#171614">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="wrap topbar">
+    <a class="brand" href="/" aria-label="noAqua home">
+      <img class="brand-mark" src="favicon.svg" alt="" width="24" height="24">
+      noAqua
+    </a>
+    <nav aria-label="Main">
+      <a href="/" aria-current="page">Home</a>
+      <a href="https://github.com/Mandrusian/noAqua/releases/latest">Releases</a>
+      <a href="https://github.com/Mandrusian/noAqua">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <h1>noAqua</h1>
+      <p class="lead">A native Metal-backed macOS display host for running Linux, container, or VM window managers and desktop environments in a normal Mac window without XQuartz, with live macOS .app embedding and a JSON-friendly CLI.</p>
+      <div class="actions">
+        <a class="btn" href="https://github.com/Mandrusian/noAqua/releases/download/v0.1.0/noAqua-macos-arm64.zip">Download macOS (arm64)</a>
+        <a class="btn secondary" href="https://github.com/Mandrusian/noAqua">Browse source</a>
+      </div>
+      <div class="meta-row">
+        <div>Platform<strong>macOS 15+ arm64</strong></div>
+        <div>Protocols<strong>NADP + RFB/VNC</strong></div>
+        <div>Renderer<strong>Metal</strong></div>
+        <div>CLI<strong>noaqua</strong></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap band-grid">
+      <h2>How it works</h2>
+      <div>
+        <p>noAqua listens on TCP port <code>7770</code> and auto-detects the first 4 bytes of every incoming stream: its low-latency binary <strong>NADP</strong> protocol (raw/zlib BGRA frames, pointer/scroll, keys, resize), reverse VNC (<strong>RFB 3.8</strong> from <code>x11vnc -connect</code> or <code>wayvnc</code>), or HTTP <code>GET</code> to serve its Linux bridge installer directly.</p>
+        <ul class="list">
+          <li><strong>No XQuartz</strong><span>Frames upload straight into a Metal texture inside a standard resizable SwiftUI/AppKit window.</span></li>
+          <li><strong>Built-in Test WM</strong><span>Launch a 2-pane interactive tiling desktop locally with one click or <code>noaqua demo</code>.</span></li>
+          <li><strong>Any Distro / VM</strong><span>Works from Alpine, Debian, Arch, Fedora, OrbStack, Docker, UTM, or remote Linux boxes.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap band-grid">
+      <h2>Quickstart</h2>
+      <div>
+        <p>Open <code>noAqua.app</code> on your Mac and click <strong>Start Listening</strong> (or run <code>noaqua listen</code>). To try it immediately without a container, run the built-in test WM; to connect any Linux host or container, install the bridge script and launch your WM:</p>
+        <pre># Test locally on macOS
+noaqua listen
+noaqua demo
+
+# Inside any Linux container or VM
+curl -fsSL https://random.mandrusia.tech/install.sh | sh
+noaqua install-deps
+noaqua startx i3</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap band-grid">
+      <h2>macOS .app embedding</h2>
+      <div>
+        <p>Embed real macOS <code>.app</code> windows inside your noAqua workspace using <strong>ScreenCaptureKit</strong> and forward clicks, drags, scrolls, and keystrokes back to the target window via <strong>CGEvent</strong>.</p>
+        <p>macOS TCC requires approving Screen Recording and Accessibility in System Settings, and the CLI gives you a quick shortcut to inspect or prompt for both:</p>
+        <pre>noaqua perms status --json
+noaqua perms request
+noaqua apps list --json
+noaqua apps launch Calculator --embed</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap band-grid">
+      <h2>CLI &amp; agent control</h2>
+      <div>
+        <p><code>noAqua.app</code> exposes a line-delimited JSON-RPC Unix socket at <code>/tmp/noaqua.sock</code> so both scripts and AI agents can inspect sessions, send input, manage embedded apps, and grab PNG screenshots.</p>
+        <pre>noaqua status --json
+noaqua click 100 164
+noaqua type "hello noAqua"
+noaqua key Return
+noaqua screenshot /tmp/noaqua.png --target session</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>noAqua — native macOS display host</span>
+    <span><a href="https://random.mandrusia.tech/install.sh">install.sh</a> · <a href="https://github.com/Mandrusian/noAqua">Mandrusian/noAqua</a></span>
+  </div>
+</footer>
+</body>
+</html>

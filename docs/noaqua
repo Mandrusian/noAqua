@@ -1,0 +1,194 @@
+#!/bin/sh
+set -eu
+
+NOAQUA_HOST="${NOAQUA_HOST:-host.docker.internal}"
+NOAQUA_PORT="${NOAQUA_PORT:-7770}"
+NOAQUA_GEOM="${NOAQUA_GEOM:-1280x800}"
+NOAQUA_DISPLAY="${NOAQUA_DISPLAY:-:99}"
+
+usage() {
+  cat <<'EOF'
+noaqua - stream Linux WMs, DEs, X11, or Wayland to noAqua.app on macOS
+
+Usage:
+  noaqua startx [wm_cmd] [--host HOST] [--port PORT] [--geom WxH]
+  noaqua startzui [args...] [--host HOST] [--port PORT] [--geom WxH]
+  noaqua startwayland <compositor_cmd> [--host HOST] [--port PORT]
+  noaqua connect [--display :99] [--host HOST] [--port PORT]
+  noaqua install-deps
+EOF
+}
+
+detect_pkg_mgr() {
+  if command -v apk >/dev/null 2>&1; then echo "apk"
+  elif command -v apt-get >/dev/null 2>&1; then echo "apt"
+  elif command -v pacman >/dev/null 2>&1; then echo "pacman"
+  elif command -v dnf >/dev/null 2>&1; then echo "dnf"
+  else echo "unknown"
+  fi
+}
+
+install_deps() {
+  mgr="$(detect_pkg_mgr)"
+  case "$mgr" in
+    apk)
+      apk add --no-cache xvfb x11vnc xterm i3wm openbox mesa-dri-gallium font-dejavu dbus \
+        gcc musl-dev libx11-dev libxext-dev libxtst-dev zlib-dev curl || true
+      ;;
+    apt)
+      apt-get update && apt-get install -y xvfb x11vnc xterm i3 dbus-x11 \
+        gcc libx11-dev libxext-dev libxtst-dev zlib1g-dev curl
+      ;;
+    pacman)
+      pacman -Sy --noconfirm xorg-server-xvfb x11vnc xterm i3-wm gcc libx11 libxext libxtst zlib curl
+      ;;
+    dnf)
+      dnf install -y xorg-x11-server-Xvfb x11vnc xterm i3 gcc libX11-devel libXext-devel libXtst-devel zlib-devel curl
+      ;;
+    *)
+      echo "Unsupported package manager. Install Xvfb, x11vnc (or build noaqua-x11-bridge), and a WM." >&2
+      exit 1
+      ;;
+  esac
+}
+
+ensure_bridge() {
+  if command -v noaqua-x11-bridge >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -x /usr/local/bin/noaqua-x11-bridge ]; then
+    return 0
+  fi
+  if command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1; then
+    CC_BIN="$(command -v cc || command -v gcc)"
+    TMP_C="/tmp/noaqua-x11-bridge.c"
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL "http://${NOAQUA_HOST}:${NOAQUA_PORT}/noaqua-x11-bridge.c" -o "$TMP_C" 2>/dev/null || true
+    elif command -v wget >/dev/null 2>&1; then
+      wget -qO "$TMP_C" "http://${NOAQUA_HOST}:${NOAQUA_PORT}/noaqua-x11-bridge.c" 2>/dev/null || true
+    fi
+    if [ -s "$TMP_C" ]; then
+      "$CC_BIN" -O2 "$TMP_C" -lX11 -lXext -lXtst -lz -o /usr/local/bin/noaqua-x11-bridge 2>/dev/null || true
+      rm -f "$TMP_C"
+    fi
+  fi
+}
+
+stream_display() {
+  disp="$1"
+  name="$2"
+  ensure_bridge
+  if command -v noaqua-x11-bridge >/dev/null 2>&1; then
+    exec noaqua-x11-bridge --display "$disp" --host "$NOAQUA_HOST" --port "$NOAQUA_PORT" --name "$name"
+  elif command -v x11vnc >/dev/null 2>&1; then
+    exec x11vnc -display "$disp" -connect "${NOAQUA_HOST}:${NOAQUA_PORT}" -nopw -forever -shared -noxdamage
+  else
+    echo "Neither noaqua-x11-bridge nor x11vnc is installed. Run: noaqua install-deps" >&2
+    exit 1
+  fi
+}
+
+start_x_session() {
+  wm_cmd="$1"
+  if [ -z "$wm_cmd" ]; then
+    if command -v i3 >/dev/null 2>&1; then wm_cmd="i3"
+    elif command -v openbox >/dev/null 2>&1; then wm_cmd="openbox"
+    elif command -v fluxbox >/dev/null 2>&1; then wm_cmd="fluxbox"
+    elif command -v xfce4-session >/dev/null 2>&1; then wm_cmd="xfce4-session"
+    elif command -v xterm >/dev/null 2>&1; then wm_cmd="xterm"
+    else
+      echo "No WM found. Pass a command like 'noaqua startx i3' or run 'noaqua install-deps'." >&2
+      exit 1
+    fi
+  fi
+
+  if ! command -v Xvfb >/dev/null 2>&1; then
+    echo "Xvfb not found. Run: noaqua install-deps" >&2
+    exit 1
+  fi
+
+  Xvfb "$NOAQUA_DISPLAY" -screen 0 "${NOAQUA_GEOM}x24" -ac +extension GLX +render -noreset >/tmp/noaqua-xvfb.log 2>&1 &
+  XVFB_PID=$!
+  trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT INT TERM
+  sleep 0.6
+
+  DISPLAY="$NOAQUA_DISPLAY" sh -c "$wm_cmd" >/tmp/noaqua-wm.log 2>&1 &
+  sleep 0.4
+  stream_display "$NOAQUA_DISPLAY" "$(echo "$wm_cmd" | awk '{print $1}')"
+}
+
+start_wayland_session() {
+  comp_cmd="$1"
+  if [ -z "$comp_cmd" ]; then
+    echo "Usage: noaqua startwayland <compositor_cmd>" >&2
+    exit 1
+  fi
+  if ! command -v wayvnc >/dev/null 2>&1; then
+    echo "wayvnc not found; install wayvnc for reverse VNC Wayland streaming." >&2
+    exit 1
+  fi
+  export WLR_BACKENDS="${WLR_BACKENDS:-headless}"
+  export WLR_LIBINPUT_NO_DEVICES=1
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-noaqua}"
+  mkdir -p "$XDG_RUNTIME_DIR"
+  chmod 700 "$XDG_RUNTIME_DIR"
+  sh -c "$comp_cmd" >/tmp/noaqua-wayland.log 2>&1 &
+  COMP_PID=$!
+  trap 'kill "$COMP_PID" 2>/dev/null || true' EXIT INT TERM
+  sleep 0.8
+  exec wayvnc --output=HEADLESS-1 127.0.0.1 5900
+}
+
+parse_flags() {
+  REMAINING=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --host) NOAQUA_HOST="$2"; shift 2 ;;
+      --port) NOAQUA_PORT="$2"; shift 2 ;;
+      --geom) NOAQUA_GEOM="$2"; shift 2 ;;
+      --display) NOAQUA_DISPLAY="$2"; shift 2 ;;
+      *) REMAINING="$REMAINING $1"; shift ;;
+    esac
+  done
+}
+
+[ "$#" -gt 0 ] || { usage; exit 1; }
+cmd="$1"
+shift
+
+case "$cmd" in
+  install-deps)
+    install_deps
+    ;;
+  startx)
+    parse_flags "$@"
+    wm="$(echo "$REMAINING" | sed 's/^ *//')"
+    start_x_session "$wm"
+    ;;
+  startzui)
+    parse_flags "$@"
+    zui_args="$(echo "$REMAINING" | sed 's/^ *//')"
+    if [ -n "$zui_args" ]; then
+      start_x_session "zui $zui_args"
+    else
+      start_x_session "zui"
+    fi
+    ;;
+  startwayland)
+    parse_flags "$@"
+    comp="$(echo "$REMAINING" | sed 's/^ *//')"
+    start_wayland_session "$comp"
+    ;;
+  connect)
+    parse_flags "$@"
+    stream_display "$NOAQUA_DISPLAY" "x11-${NOAQUA_DISPLAY}"
+    ;;
+  -h|--help|help)
+    usage
+    ;;
+  *)
+    echo "Unknown command: $cmd" >&2
+    usage
+    exit 1
+    ;;
+esac
