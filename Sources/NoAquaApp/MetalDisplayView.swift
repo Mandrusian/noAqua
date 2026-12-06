@@ -138,7 +138,7 @@ public final class MetalDisplayController: ObservableObject {
 
         guard let bgra = dataCopy, w > 0, h > 0 else { return false }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
         guard let provider = CGDataProvider(data: bgra as CFData),
               let cgImage = CGImage(
                 width: w,
