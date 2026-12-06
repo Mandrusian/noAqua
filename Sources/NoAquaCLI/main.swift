@@ -109,8 +109,8 @@ func printUsage() {
       noaqua unlisten
       noaqua stop
       noaqua demo [--host 127.0.0.1] [--port 7770]
-      noaqua startx [wm] [--port 7770] [--ssh user@host] [--docker container] [--geom WxH]
-      noaqua startzui [args...] [--port 7770] [--ssh user@host] [--docker container] [--geom WxH]
+      noaqua startx [wm] [--display :99] [--geom WxH] [--port 7770] [--ssh user@host] [--docker container]
+      noaqua startzui [args...] [--display :99] [--geom WxH] [--port 7770] [--ssh user@host] [--docker container]
       noaqua start <cmd>
 
       noaqua apps list [--json]
@@ -179,6 +179,100 @@ func ensureAppRunning(socketPath: String = kNoAquaSocketPath) throws {
         }
     }
     throw CLIError(message: "Launched noAqua.app, but control socket \(socketPath) did not become ready in time")
+}
+
+func findExecutable(_ name: String, extraPaths: [String] = []) -> String? {
+    let fm = FileManager.default
+    if name.contains("/") {
+        return fm.isExecutableFile(atPath: name) ? name : nil
+    }
+    var dirs: [String] = extraPaths
+    if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+        dirs.append(contentsOf: pathEnv.split(separator: ":").map(String.init))
+    }
+    dirs.append(contentsOf: [
+        NSHomeDirectory() + "/.local/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/opt/X11/bin",
+        "/Applications/noAqua.app/Contents/Resources",
+        "/Users/xavi/Downloads/Projects/Antigravity/noAqua/build"
+    ])
+    for dir in dirs {
+        let candidate = (dir as NSString).appendingPathComponent(name)
+        if fm.isExecutableFile(atPath: candidate) {
+            return candidate
+        }
+    }
+    return nil
+}
+
+private var activeCleanupProcesses: [Process] = []
+
+func runLocalX11Session(wmCommand: String, sessionName: String, display: String, geom: String, port: Int) throws -> Int32 {
+    guard let xvfbPath = findExecutable("Xvfb", extraPaths: ["/opt/X11/bin"]) else {
+        throw CLIError(message: "Xvfb not found (checked /opt/X11/bin/Xvfb and PATH). Install XQuartz Xvfb libraries or use --ssh / --docker.")
+    }
+    guard let bridgePath = findExecutable("noaqua-x11-bridge") else {
+        throw CLIError(message: "noaqua-x11-bridge not found. Rebuild noAqua via ./scripts/build-app.sh.")
+    }
+
+    try ensureAppRunning()
+    _ = try sendRPC(method: "listen.start", params: ["port": .int(port)])
+
+    let xvfbLog = FileHandle(forWritingAtPath: "/dev/null") ?? FileHandle.nullDevice
+    let xvfbProc = Process()
+    xvfbProc.executableURL = URL(fileURLWithPath: xvfbPath)
+    xvfbProc.arguments = [display, "-screen", "0", "\(geom)x24", "-ac", "+render", "-noreset"]
+    if let logData = FileManager.default.createFile(atPath: "/tmp/noaqua-xvfb.log", contents: nil) ? FileHandle(forWritingAtPath: "/tmp/noaqua-xvfb.log") : nil {
+        xvfbProc.standardOutput = logData
+        xvfbProc.standardError = logData
+    } else {
+        xvfbProc.standardOutput = xvfbLog
+        xvfbProc.standardError = xvfbLog
+    }
+    try xvfbProc.run()
+    usleep(500_000)
+
+    var wmEnv = ProcessInfo.processInfo.environment
+    wmEnv["DISPLAY"] = display
+    let wmProc = Process()
+    wmProc.executableURL = URL(fileURLWithPath: "/bin/sh")
+    wmProc.arguments = ["-c", wmCommand]
+    wmProc.environment = wmEnv
+    if FileManager.default.createFile(atPath: "/tmp/noaqua-wm.log", contents: nil),
+       let wmLog = FileHandle(forWritingAtPath: "/tmp/noaqua-wm.log") {
+        wmProc.standardOutput = wmLog
+        wmProc.standardError = wmLog
+    }
+    try wmProc.run()
+    usleep(400_000)
+
+    let bridgeProc = Process()
+    bridgeProc.executableURL = URL(fileURLWithPath: bridgePath)
+    bridgeProc.arguments = ["--display", display, "--host", "127.0.0.1", "--port", String(port), "--name", sessionName]
+    bridgeProc.standardInput = FileHandle.standardInput
+    bridgeProc.standardOutput = FileHandle.standardOutput
+    bridgeProc.standardError = FileHandle.standardError
+
+    activeCleanupProcesses = [bridgeProc, wmProc, xvfbProc]
+    signal(SIGINT) { _ in
+        for p in activeCleanupProcesses where p.isRunning { p.terminate() }
+        exit(130)
+    }
+    signal(SIGTERM) { _ in
+        for p in activeCleanupProcesses where p.isRunning { p.terminate() }
+        exit(143)
+    }
+
+    defer {
+        if wmProc.isRunning { wmProc.terminate() }
+        if xvfbProc.isRunning { xvfbProc.terminate() }
+    }
+
+    try bridgeProc.run()
+    bridgeProc.waitUntilExit()
+    return bridgeProc.terminationStatus
 }
 
 func runInteractiveProcess(_ executable: String, _ arguments: [String]) throws -> Int32 {
@@ -252,45 +346,65 @@ func run() throws {
         let port = Int(parseOption(rest, flag: "--port") ?? "7770") ?? Int(kNoAquaDefaultPort)
         let sshTarget = parseOption(rest, flag: "--ssh")
         let dockerTarget = parseOption(rest, flag: "--docker")
-        let geom = parseOption(rest, flag: "--geom")
+        let geom = parseOption(rest, flag: "--geom") ?? "1280x800"
+        let display = parseOption(rest, flag: "--display") ?? ":99"
 
         try ensureAppRunning()
         _ = try sendRPC(method: "listen.start", params: ["port": .int(port)])
 
-        let pos = positionalArgs(rest, valueFlags: ["--port", "--ssh", "--docker", "--geom"], boolFlags: ["--json"])
+        let pos = positionalArgs(rest, valueFlags: ["--port", "--ssh", "--docker", "--geom", "--display"], boolFlags: ["--json"])
         let wm = pos.joined(separator: " ")
         let sub = cmd == "startzui" ? "startzui" : "startx"
-        var remoteCmd = "noaqua \(sub)"
-        if !wm.isEmpty { remoteCmd += " \(wm)" }
-        remoteCmd += " --host 127.0.0.1 --port \(port)"
-        if let geom { remoteCmd += " --geom \(geom)" }
 
         if let sshTarget {
+            var remoteCmd = "noaqua \(sub)"
+            if !wm.isEmpty { remoteCmd += " \(wm)" }
+            remoteCmd += " --host 127.0.0.1 --port \(port) --geom \(geom)"
             let innerCmd = dockerTarget.map { "docker exec -it \($0) \(remoteCmd)" } ?? remoteCmd
             let code = try runInteractiveProcess("/usr/bin/ssh", ["-t", "-R", "\(port):127.0.0.1:\(port)", sshTarget, innerCmd])
             exit(code)
         } else if let dockerTarget {
             var localDockerCmd = "noaqua \(sub)"
             if !wm.isEmpty { localDockerCmd += " \(wm)" }
-            localDockerCmd += " --host host.docker.internal --port \(port)"
-            if let geom { localDockerCmd += " --geom \(geom)" }
+            localDockerCmd += " --host host.docker.internal --port \(port) --geom \(geom)"
             let code = try runInteractiveProcess("/usr/bin/env", ["docker", "exec", "-it", dockerTarget, "sh", "-lc", localDockerCmd])
             exit(code)
         }
 
-        let displayCmd = cmd == "startzui" ? "noaqua startzui \(wm)".trimmingCharacters(in: .whitespaces)
-            : (wm.isEmpty ? "noaqua startx" : "noaqua startx \(wm)")
+        if cmd == "startzui" {
+            if let zuiPath = findExecutable("zuiwm") ?? findExecutable("startzui") ?? findExecutable("zui") {
+                let fullCmd = wm.isEmpty ? zuiPath : "\(zuiPath) \(wm)"
+                let code = try runLocalX11Session(wmCommand: fullCmd, sessionName: "zuiwm", display: display, geom: geom, port: port)
+                exit(code)
+            }
+            print("""
+            noAqua.app is running and listening on port \(port).
+            No local zuiwm/startzui/zui binary was found in PATH on macOS.
+
+            Run locally once zuiwm is installed, or stream from a remote host / container:
+              noaqua startzui --ssh user@host [--docker container]
+              noaqua demo   # built-in local test WM
+            """)
+            return
+        }
+
+        if !wm.isEmpty {
+            let sessionName = (wm.split(separator: " ").first.map(String.init) as NSString?)?.lastPathComponent ?? "x11-wm"
+            let code = try runLocalX11Session(wmCommand: wm, sessionName: sessionName, display: display, geom: geom, port: port)
+            exit(code)
+        }
+
         print("""
         noAqua.app is running and listening on port \(port).
 
-        Connect from a remote host or container over SSH:
-          noaqua \(sub) --ssh user@host [--docker container]
+        Run a local WM/app on macOS without XQuartz GUI:
+          noaqua startx /opt/X11/bin/xterm
+          noaqua startx <path-to-wm>
 
-        Or inside any Linux host/container:
-          curl -fsSL https://random.mandrusia.tech/install.sh | sh
-          \(displayCmd)
+        Or connect a remote host / container:
+          noaqua startx --ssh user@host [--docker container]
 
-        Or run the built-in macOS test WM:
+        Or launch the built-in test WM:
           noaqua demo
         """)
 

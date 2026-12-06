@@ -21,6 +21,16 @@ cp "$BIN_DIR/noaqua" "$BUILD_DIR/noaqua"
 chmod +x "$APP_DIR/Contents/MacOS/noAqua" "$APP_DIR/Contents/Resources/noaqua" "$BUILD_DIR/noaqua"
 chmod +x "$ROOT_DIR/linux/noaqua" "$ROOT_DIR/linux/install.sh"
 
+if [ -f /opt/X11/include/X11/Xlib.h ]; then
+    clang -O2 -I/opt/X11/include -L/opt/X11/lib -Wl,-rpath,/opt/X11/lib \
+        "$ROOT_DIR/linux/noaqua-x11-bridge.c" -lX11 -lXext -lXtst -lz \
+        -o "$BUILD_DIR/noaqua-x11-bridge"
+    cp "$BUILD_DIR/noaqua-x11-bridge" "$APP_DIR/Contents/Resources/noaqua-x11-bridge"
+    chmod +x "$BUILD_DIR/noaqua-x11-bridge" "$APP_DIR/Contents/Resources/noaqua-x11-bridge"
+    codesign --force --sign - "$BUILD_DIR/noaqua-x11-bridge"
+    codesign --force --sign - "$APP_DIR/Contents/Resources/noaqua-x11-bridge"
+fi
+
 cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
