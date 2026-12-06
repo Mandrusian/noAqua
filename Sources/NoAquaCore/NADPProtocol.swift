@@ -5,6 +5,7 @@ public enum IncomingProtocol: Equatable, Sendable {
     case nadp
     case rfb
     case httpGet
+    case httpHead
     case unknown
 }
 
@@ -15,6 +16,7 @@ public enum ProtocolDetector {
         if b == [0x4E, 0x41, 0x44, 0x50] { return .nadp } // "NADP"
         if b == [0x52, 0x46, 0x42, 0x20] { return .rfb }  // "RFB "
         if b == [0x47, 0x45, 0x54, 0x20] { return .httpGet } // "GET "
+        if b == [0x48, 0x45, 0x41, 0x44] { return .httpHead } // "HEAD"
         return .unknown
     }
 }

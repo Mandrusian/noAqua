@@ -6,6 +6,7 @@ final class NoAquaCoreTests: XCTestCase {
         XCTAssertEqual(ProtocolDetector.detect(prefix: Data("NADP\u{01}".utf8)), .nadp)
         XCTAssertEqual(ProtocolDetector.detect(prefix: Data("RFB 003.008\n".utf8)), .rfb)
         XCTAssertEqual(ProtocolDetector.detect(prefix: Data("GET /install.sh HTTP/1.1".utf8)), .httpGet)
+        XCTAssertEqual(ProtocolDetector.detect(prefix: Data("HEAD /install.sh HTTP/1.1".utf8)), .httpHead)
         XCTAssertEqual(ProtocolDetector.detect(prefix: Data("XXXX".utf8)), .unknown)
         XCTAssertNil(ProtocolDetector.detect(prefix: Data("NA".utf8)))
     }

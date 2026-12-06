@@ -32,7 +32,8 @@ static int send_all(int fd, const uint8_t *buf, size_t len) {
         if (n < 0) {
             if (errno == EINTR) continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                usleep(1000);
+                struct timespec ts = {0, 1000000};
+                nanosleep(&ts, NULL);
                 continue;
             }
             return -1;

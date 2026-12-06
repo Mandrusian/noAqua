@@ -106,10 +106,11 @@ func printUsage() {
       noaqua status [--json]
       noaqua perms [status|request] [--json]
       noaqua listen [--port 7770]
+      noaqua unlisten
       noaqua stop
       noaqua demo [--host 127.0.0.1] [--port 7770]
-      noaqua startx [wm]
-      noaqua startzui [args...]
+      noaqua startx [wm] [--port 7770] [--ssh user@host] [--docker container] [--geom WxH]
+      noaqua startzui [args...] [--port 7770] [--ssh user@host] [--docker container] [--geom WxH]
       noaqua start <cmd>
 
       noaqua apps list [--json]
@@ -151,6 +152,47 @@ func positionalArgs(_ args: [String], valueFlags: Set<String>, boolFlags: Set<St
     return out
 }
 
+func ensureAppRunning(socketPath: String = kNoAquaSocketPath) throws {
+    if access(socketPath, F_OK) == 0 {
+        if (try? sendRPC(method: "status", socketPath: socketPath)) != nil {
+            return
+        }
+    }
+    let fm = FileManager.default
+    let candidates = [
+        "/Applications/noAqua.app",
+        "/Users/xavi/Downloads/Projects/Antigravity/noAqua/build/noAqua.app"
+    ]
+    guard let appPath = candidates.first(where: { fm.fileExists(atPath: $0) }) else {
+        throw CLIError(message: "noAqua.app is not running and could not be found in /Applications/noAqua.app")
+    }
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    proc.arguments = ["-a", appPath]
+    try proc.run()
+    proc.waitUntilExit()
+
+    for _ in 0..<40 {
+        usleep(100_000)
+        if (try? sendRPC(method: "status", socketPath: socketPath)) != nil {
+            return
+        }
+    }
+    throw CLIError(message: "Launched noAqua.app, but control socket \(socketPath) did not become ready in time")
+}
+
+func runInteractiveProcess(_ executable: String, _ arguments: [String]) throws -> Int32 {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: executable)
+    proc.arguments = arguments
+    proc.standardInput = FileHandle.standardInput
+    proc.standardOutput = FileHandle.standardOutput
+    proc.standardError = FileHandle.standardError
+    try proc.run()
+    proc.waitUntilExit()
+    return proc.terminationStatus
+}
+
 func run() throws {
     let args = Array(CommandLine.arguments.dropFirst())
     guard let cmd = args.first else {
@@ -183,6 +225,7 @@ func run() throws {
         }
 
     case "listen":
+        try ensureAppRunning()
         var params: [String: ControlValue] = [:]
         if let pStr = parseOption(rest, flag: "--port"), let p = Int(pStr) {
             params["port"] = .int(p)
@@ -190,7 +233,7 @@ func run() throws {
         let resp = try sendRPC(method: "listen.start", params: params)
         try printResponse(resp, asJSON: asJSON)
 
-    case "stop":
+    case "stop", "unlisten":
         let resp = try sendRPC(method: "listen.stop")
         try printResponse(resp, asJSON: asJSON)
 
@@ -206,17 +249,49 @@ func run() throws {
         sem.wait()
 
     case "startx", "startzui", "start":
-        let wm = rest.joined(separator: " ")
-        let label = cmd == "startzui" ? "noaqua startzui \(wm)".trimmingCharacters(in: .whitespaces)
+        let port = Int(parseOption(rest, flag: "--port") ?? "7770") ?? Int(kNoAquaDefaultPort)
+        let sshTarget = parseOption(rest, flag: "--ssh")
+        let dockerTarget = parseOption(rest, flag: "--docker")
+        let geom = parseOption(rest, flag: "--geom")
+
+        try ensureAppRunning()
+        _ = try sendRPC(method: "listen.start", params: ["port": .int(port)])
+
+        let pos = positionalArgs(rest, valueFlags: ["--port", "--ssh", "--docker", "--geom"], boolFlags: ["--json"])
+        let wm = pos.joined(separator: " ")
+        let sub = cmd == "startzui" ? "startzui" : "startx"
+        var remoteCmd = "noaqua \(sub)"
+        if !wm.isEmpty { remoteCmd += " \(wm)" }
+        remoteCmd += " --host 127.0.0.1 --port \(port)"
+        if let geom { remoteCmd += " --geom \(geom)" }
+
+        if let sshTarget {
+            let innerCmd = dockerTarget.map { "docker exec -it \($0) \(remoteCmd)" } ?? remoteCmd
+            let code = try runInteractiveProcess("/usr/bin/ssh", ["-t", "-R", "\(port):127.0.0.1:\(port)", sshTarget, innerCmd])
+            exit(code)
+        } else if let dockerTarget {
+            var localDockerCmd = "noaqua \(sub)"
+            if !wm.isEmpty { localDockerCmd += " \(wm)" }
+            localDockerCmd += " --host host.docker.internal --port \(port)"
+            if let geom { localDockerCmd += " --geom \(geom)" }
+            let code = try runInteractiveProcess("/usr/bin/env", ["docker", "exec", "-it", dockerTarget, "sh", "-lc", localDockerCmd])
+            exit(code)
+        }
+
+        let displayCmd = cmd == "startzui" ? "noaqua startzui \(wm)".trimmingCharacters(in: .whitespaces)
             : (wm.isEmpty ? "noaqua startx" : "noaqua startx \(wm)")
         print("""
-        noAqua on macOS listens for Linux/container/VM/local display streams without XQuartz.
-        1. Make sure noAqua.app is listening: noaqua listen
-        2. On any Linux host, container, or VM, install & run:
-             curl -fsSL http://host.docker.internal:7770/install.sh | sh
-             \(label)
-        Or run the built-in macOS test WM right now:
-             noaqua demo
+        noAqua.app is running and listening on port \(port).
+
+        Connect from a remote host or container over SSH:
+          noaqua \(sub) --ssh user@host [--docker container]
+
+        Or inside any Linux host/container:
+          curl -fsSL https://random.mandrusia.tech/install.sh | sh
+          \(displayCmd)
+
+        Or run the built-in macOS test WM:
+          noaqua demo
         """)
 
     case "apps":

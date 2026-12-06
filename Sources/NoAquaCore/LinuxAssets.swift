@@ -8,6 +8,7 @@ set -eu
 HOST="${NOAQUA_HOST:-host.docker.internal}"
 PORT="${NOAQUA_PORT:-7770}"
 BASE="http://${HOST}:${PORT}"
+PUBLIC_BASE="${NOAQUA_BASE:-https://random.mandrusia.tech}"
 
 fetch() {
   url="$1"
@@ -26,16 +27,28 @@ echo "Installing noaqua CLI from ${BASE}..."
 fetch "${BASE}/noaqua" /usr/local/bin/noaqua
 chmod +x /usr/local/bin/noaqua
 
-if command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1; then
+arch="$(uname -m)"
+if fetch "${PUBLIC_BASE}/noaqua-x11-bridge-linux-${arch}" /usr/local/bin/noaqua-x11-bridge 2>/dev/null; then
+  if [ -s /usr/local/bin/noaqua-x11-bridge ]; then
+    chmod +x /usr/local/bin/noaqua-x11-bridge
+    echo "Installed prebuilt /usr/local/bin/noaqua-x11-bridge (${arch})"
+  else
+    rm -f /usr/local/bin/noaqua-x11-bridge
+  fi
+fi
+
+if [ ! -x /usr/local/bin/noaqua-x11-bridge ] && (command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1); then
   CC_BIN="$(command -v cc || command -v gcc)"
   if fetch "${BASE}/noaqua-x11-bridge.c" /tmp/noaqua-x11-bridge.c; then
-    "$CC_BIN" -O2 /tmp/noaqua-x11-bridge.c -lX11 -lXext -lXtst -lz -o /usr/local/bin/noaqua-x11-bridge 2>/dev/null || true
+    if ! "$CC_BIN" -O2 /tmp/noaqua-x11-bridge.c -lX11 -lXext -lXtst -lz -o /usr/local/bin/noaqua-x11-bridge; then
+      echo "warning: failed to compile noaqua-x11-bridge (missing X11/zlib dev headers?); install them or use x11vnc" >&2
+    fi
     rm -f /tmp/noaqua-x11-bridge.c
   fi
 fi
 
 echo "Installed /usr/local/bin/noaqua"
-echo "Next: noaqua install-deps && noaqua startx i3"
+echo "Next: noaqua install-deps && noaqua startx"
 """#
 
     public static let noaquaScript: String = #"""
@@ -46,6 +59,7 @@ NOAQUA_HOST="${NOAQUA_HOST:-host.docker.internal}"
 NOAQUA_PORT="${NOAQUA_PORT:-7770}"
 NOAQUA_GEOM="${NOAQUA_GEOM:-1280x800}"
 NOAQUA_DISPLAY="${NOAQUA_DISPLAY:-:99}"
+NOAQUA_BASE="${NOAQUA_BASE:-https://random.mandrusia.tech}"
 
 usage() {
   cat <<'EOF'
@@ -93,6 +107,18 @@ install_deps() {
   esac
 }
 
+fetch_file() {
+  url="$1"
+  out="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$url" -o "$out"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO "$out" "$url"
+  else
+    return 1
+  fi
+}
+
 ensure_bridge() {
   if command -v noaqua-x11-bridge >/dev/null 2>&1; then
     return 0
@@ -100,17 +126,27 @@ ensure_bridge() {
   if [ -x /usr/local/bin/noaqua-x11-bridge ]; then
     return 0
   fi
+
+  arch="$(uname -m)"
+  if fetch_file "${NOAQUA_BASE}/noaqua-x11-bridge-linux-${arch}" /usr/local/bin/noaqua-x11-bridge 2>/dev/null; then
+    if [ -s /usr/local/bin/noaqua-x11-bridge ]; then
+      chmod +x /usr/local/bin/noaqua-x11-bridge
+      if /usr/local/bin/noaqua-x11-bridge --help >/dev/null 2>&1 || [ "$?" -eq 1 ]; then
+        return 0
+      fi
+    fi
+    rm -f /usr/local/bin/noaqua-x11-bridge
+  fi
+
   if command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1; then
     CC_BIN="$(command -v cc || command -v gcc)"
     TMP_C="/tmp/noaqua-x11-bridge.c"
-    if command -v curl >/dev/null 2>&1; then
-      curl -fsSL "http://${NOAQUA_HOST}:${NOAQUA_PORT}/noaqua-x11-bridge.c" -o "$TMP_C" 2>/dev/null || true
-    elif command -v wget >/dev/null 2>&1; then
-      wget -qO "$TMP_C" "http://${NOAQUA_HOST}:${NOAQUA_PORT}/noaqua-x11-bridge.c" 2>/dev/null || true
-    fi
-    if [ -s "$TMP_C" ]; then
-      "$CC_BIN" -O2 "$TMP_C" -lX11 -lXext -lXtst -lz -o /usr/local/bin/noaqua-x11-bridge 2>/dev/null || true
-      rm -f "$TMP_C"
+    if fetch_file "http://${NOAQUA_HOST}:${NOAQUA_PORT}/noaqua-x11-bridge.c" "$TMP_C" 2>/dev/null || \
+       fetch_file "${NOAQUA_BASE}/noaqua-x11-bridge.c" "$TMP_C" 2>/dev/null; then
+      if [ -s "$TMP_C" ]; then
+        "$CC_BIN" -O2 "$TMP_C" -lX11 -lXext -lXtst -lz -o /usr/local/bin/noaqua-x11-bridge || true
+        rm -f "$TMP_C"
+      fi
     fi
   fi
 }
@@ -121,6 +157,8 @@ stream_display() {
   ensure_bridge
   if command -v noaqua-x11-bridge >/dev/null 2>&1; then
     exec noaqua-x11-bridge --display "$disp" --host "$NOAQUA_HOST" --port "$NOAQUA_PORT" --name "$name"
+  elif [ -x /usr/local/bin/noaqua-x11-bridge ]; then
+    exec /usr/local/bin/noaqua-x11-bridge --display "$disp" --host "$NOAQUA_HOST" --port "$NOAQUA_PORT" --name "$name"
   elif command -v x11vnc >/dev/null 2>&1; then
     exec x11vnc -display "$disp" -connect "${NOAQUA_HOST}:${NOAQUA_PORT}" -nopw -forever -shared -noxdamage
   else
@@ -209,11 +247,25 @@ case "$cmd" in
   startzui)
     parse_flags "$@"
     zui_args="$(echo "$REMAINING" | sed 's/^ *//')"
-    if [ -n "$zui_args" ]; then
-      start_x_session "zui $zui_args"
+    if command -v zuiwm >/dev/null 2>&1; then
+      zui_bin="zuiwm"
+    elif command -v startzui >/dev/null 2>&1; then
+      zui_bin="startzui"
+    elif command -v zui >/dev/null 2>&1; then
+      zui_bin="zui"
     else
-      start_x_session "zui"
+      echo "Neither zuiwm, startzui, nor zui was found in PATH." >&2
+      exit 1
     fi
+    if [ -n "$zui_args" ]; then
+      zui_cmd="$zui_bin $zui_args"
+    else
+      zui_cmd="$zui_bin"
+    fi
+    if [ "$zui_bin" = "zuiwm" ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+      zui_cmd="dbus-run-session -- $zui_cmd"
+    fi
+    start_x_session "$zui_cmd"
     ;;
   startwayland)
     parse_flags "$@"
@@ -270,7 +322,8 @@ static int send_all(int fd, const uint8_t *buf, size_t len) {
         if (n < 0) {
             if (errno == EINTR) continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                usleep(1000);
+                struct timespec ts = {0, 1000000};
+                nanosleep(&ts, NULL);
                 continue;
             }
             return -1;

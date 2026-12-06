@@ -156,8 +156,8 @@ public final class DisplaySession: Identifiable {
                 self.rfbReceiver = receiver
                 delegate?.sessionDidConnect(self)
                 processRFB(buffered)
-            case .httpGet:
-                handleHTTP(buffered)
+            case .httpGet, .httpHead:
+                handleHTTP(buffered, headOnly: detected == .httpHead)
                 return
             case .unknown:
                 closeConnection()
@@ -250,7 +250,7 @@ public final class DisplaySession: Identifiable {
         }
     }
 
-    private func handleHTTP(_ data: Data) {
+    private func handleHTTP(_ data: Data, headOnly: Bool = false) {
         let reqText = String(data: data, encoding: .utf8) ?? ""
         let firstLine = reqText.split(separator: "\r\n").first ?? reqText.split(separator: "\n").first ?? ""
         let parts = firstLine.split(separator: " ")
@@ -286,7 +286,9 @@ public final class DisplaySession: Identifiable {
         let bodyData = Data(body.utf8)
         let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
         var response = Data(header.utf8)
-        response.append(bodyData)
+        if !headOnly {
+            response.append(bodyData)
+        }
 
         connection.send(content: response, completion: .contentProcessed { [weak self] _ in
             self?.closeConnection()
@@ -379,6 +381,10 @@ public final class DisplayListener {
     }
 
     public func start(port: UInt16 = kNoAquaDefaultPort) {
+        if isListening && self.port == port && listener != nil {
+            onStateChange?(true, nil)
+            return
+        }
         stop()
         self.port = port
         guard let nwPort = NWEndpoint.Port(rawValue: port) else {
