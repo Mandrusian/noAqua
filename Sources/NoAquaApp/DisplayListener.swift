@@ -273,6 +273,10 @@ public final class DisplaySession: Identifiable {
             status = "200 OK"
             contentType = "text/plain; charset=utf-8"
             body = LinuxAssets.x11BridgeC
+        case "/noaqua-wayland-bridge.c":
+            status = "200 OK"
+            contentType = "text/plain; charset=utf-8"
+            body = LinuxAssets.waylandBridgeC
         case "/health":
             status = "200 OK"
             contentType = "application/json"
@@ -280,7 +284,7 @@ public final class DisplaySession: Identifiable {
         default:
             status = "200 OK"
             contentType = "text/plain; charset=utf-8"
-            body = "noAqua Display Listener\nEndpoints: /install.sh /noaqua /noaqua-x11-bridge.c /health\n"
+            body = "noAqua Display Listener\nEndpoints: /install.sh /noaqua /noaqua-x11-bridge.c /noaqua-wayland-bridge.c /health\n"
         }
 
         let bodyData = Data(body.utf8)

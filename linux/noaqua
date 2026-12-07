@@ -14,9 +14,10 @@ noaqua - stream Linux WMs, DEs, X11, or Wayland to noAqua.app on macOS
 Usage:
   noaqua startx [wm_cmd] [--host HOST] [--port PORT] [--geom WxH]
   noaqua startzui [args...] [--host HOST] [--port PORT] [--geom WxH]
-  noaqua startwayland <compositor_cmd> [--host HOST] [--port PORT]
+  noaqua startwayland [compositor_cmd] [--host HOST] [--port PORT] [--geom WxH]
+  noaqua starthyprland [args...] [--host HOST] [--port PORT] [--geom WxH]
   noaqua connect [--display :99] [--host HOST] [--port PORT]
-  noaqua install-deps
+  noaqua install-deps [--wayland|--hyprland]
 EOF
 }
 
@@ -30,24 +31,30 @@ detect_pkg_mgr() {
 }
 
 install_deps() {
+  mode="${1:-all}"
   mgr="$(detect_pkg_mgr)"
   case "$mgr" in
     apk)
-      apk add --no-cache xvfb x11vnc xterm i3wm openbox mesa-dri-gallium font-dejavu dbus \
-        gcc musl-dev libx11-dev libxext-dev libxtst-dev zlib-dev curl || true
+      if [ "$mode" = "wayland" ] || [ "$mode" = "hyprland" ]; then
+        apk add --no-cache hyprland foot dbus mesa-dri-gallium mesa-egl font-dejavu \
+          wayland-dev zlib-dev gcc musl-dev curl || true
+      else
+        apk add --no-cache xvfb x11vnc xterm i3wm openbox mesa-dri-gallium font-dejavu dbus \
+          gcc musl-dev libx11-dev libxext-dev libxtst-dev zlib-dev curl || true
+      fi
       ;;
     apt)
       apt-get update && apt-get install -y xvfb x11vnc xterm i3 dbus-x11 \
-        gcc libx11-dev libxext-dev libxtst-dev zlib1g-dev curl
+        gcc libx11-dev libxext-dev libxtst-dev libwayland-dev zlib1g-dev curl
       ;;
     pacman)
-      pacman -Sy --noconfirm xorg-server-xvfb x11vnc xterm i3-wm gcc libx11 libxext libxtst zlib curl
+      pacman -Sy --noconfirm xorg-server-xvfb x11vnc xterm i3-wm hyprland gcc libx11 libxext libxtst wayland zlib curl
       ;;
     dnf)
-      dnf install -y xorg-x11-server-Xvfb x11vnc xterm i3 gcc libX11-devel libXext-devel libXtst-devel zlib-devel curl
+      dnf install -y xorg-x11-server-Xvfb x11vnc xterm i3 gcc libX11-devel libXext-devel libXtst-devel wayland-devel zlib-devel curl
       ;;
     *)
-      echo "Unsupported package manager. Install Xvfb, x11vnc (or build noaqua-x11-bridge), and a WM." >&2
+      echo "Unsupported package manager. Install Xvfb/x11vnc or a Wayland compositor (hyprland/sway) + wayland-client." >&2
       exit 1
       ;;
   esac
@@ -91,6 +98,38 @@ ensure_bridge() {
        fetch_file "${NOAQUA_BASE}/noaqua-x11-bridge.c" "$TMP_C" 2>/dev/null; then
       if [ -s "$TMP_C" ]; then
         "$CC_BIN" -O2 "$TMP_C" -lX11 -lXext -lXtst -lz -o /usr/local/bin/noaqua-x11-bridge || true
+        rm -f "$TMP_C"
+      fi
+    fi
+  fi
+}
+
+ensure_wayland_bridge() {
+  if command -v noaqua-wayland-bridge >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -x /usr/local/bin/noaqua-wayland-bridge ]; then
+    return 0
+  fi
+
+  arch="$(uname -m)"
+  if fetch_file "${NOAQUA_BASE}/noaqua-wayland-bridge-linux-${arch}" /usr/local/bin/noaqua-wayland-bridge 2>/dev/null; then
+    if [ -s /usr/local/bin/noaqua-wayland-bridge ]; then
+      chmod +x /usr/local/bin/noaqua-wayland-bridge
+      if /usr/local/bin/noaqua-wayland-bridge --help >/dev/null 2>&1; then
+        return 0
+      fi
+    fi
+    rm -f /usr/local/bin/noaqua-wayland-bridge
+  fi
+
+  if command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1; then
+    CC_BIN="$(command -v cc || command -v gcc)"
+    TMP_C="/tmp/noaqua-wayland-bridge.c"
+    if fetch_file "http://${NOAQUA_HOST}:${NOAQUA_PORT}/noaqua-wayland-bridge.c" "$TMP_C" 2>/dev/null || \
+       fetch_file "${NOAQUA_BASE}/noaqua-wayland-bridge.c" "$TMP_C" 2>/dev/null; then
+      if [ -s "$TMP_C" ]; then
+        "$CC_BIN" -O2 "$TMP_C" -lwayland-client -lz -o /usr/local/bin/noaqua-wayland-bridge || true
         rm -f "$TMP_C"
       fi
     fi
@@ -145,23 +184,88 @@ start_x_session() {
 start_wayland_session() {
   comp_cmd="$1"
   if [ -z "$comp_cmd" ]; then
-    echo "Usage: noaqua startwayland <compositor_cmd>" >&2
+    if command -v Hyprland >/dev/null 2>&1; then comp_cmd="Hyprland"
+    elif command -v hyprland >/dev/null 2>&1; then comp_cmd="hyprland"
+    elif command -v sway >/dev/null 2>&1; then comp_cmd="sway"
+    elif command -v labwc >/dev/null 2>&1; then comp_cmd="labwc"
+    elif command -v river >/dev/null 2>&1; then comp_cmd="river"
+    else
+      echo "No Wayland compositor found. Pass a command or run: noaqua install-deps --hyprland" >&2
+      exit 1
+    fi
+  fi
+
+  ensure_wayland_bridge
+  BRIDGE_BIN="$(command -v noaqua-wayland-bridge || echo /usr/local/bin/noaqua-wayland-bridge)"
+  if [ ! -x "$BRIDGE_BIN" ]; then
+    echo "noaqua-wayland-bridge is not installed and failed to build. Check wayland-dev/zlib-dev." >&2
     exit 1
   fi
-  if ! command -v wayvnc >/dev/null 2>&1; then
-    echo "wayvnc not found; install wayvnc for reverse VNC Wayland streaming." >&2
-    exit 1
-  fi
-  export WLR_BACKENDS="${WLR_BACKENDS:-headless}"
-  export WLR_LIBINPUT_NO_DEVICES=1
+
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-noaqua}"
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 700 "$XDG_RUNTIME_DIR"
-  sh -c "$comp_cmd" >/tmp/noaqua-wayland.log 2>&1 &
+  rm -f "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null || true
+
+  # Headless backends for Aquamarine (Hyprland) & wlroots (Sway/Labwc/River)
+  export AQ_BACKEND="${AQ_BACKEND:-headless}"
+  export AQ_NO_MODIFIERS="${AQ_NO_MODIFIERS:-1}"
+  export WLR_BACKENDS="${WLR_BACKENDS:-headless}"
+  export WLR_LIBINPUT_NO_DEVICES=1
+  export WLR_RENDERER_ALLOW_SOFTWARE=1
+
+  if [ ! -e /dev/dri/renderD128 ] && [ ! -e /dev/dri/card0 ]; then
+    export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
+    export GALLIUM_DRIVER="${GALLIUM_DRIVER:-llvmpipe}"
+  fi
+
+  launch_cmd="$comp_cmd"
+  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+    launch_cmd="dbus-run-session -- $comp_cmd"
+  fi
+
+  sh -c "$launch_cmd" >/tmp/noaqua-wayland.log 2>&1 &
   COMP_PID=$!
   trap 'kill "$COMP_PID" 2>/dev/null || true' EXIT INT TERM
-  sleep 0.8
-  exec wayvnc --output=HEADLESS-1 127.0.0.1 5900
+
+  wl_sock=""
+  i=0
+  while [ "$i" -lt 60 ]; do
+    for s in "$XDG_RUNTIME_DIR"/wayland-*; do
+      if [ -S "$s" ]; then
+        wl_sock="$(basename "$s")"
+        break
+      fi
+    done
+    [ -n "$wl_sock" ] && break
+    if ! kill -0 "$COMP_PID" 2>/dev/null; then
+      echo "Compositor exited early. Log (/tmp/noaqua-wayland.log):" >&2
+      cat /tmp/noaqua-wayland.log >&2 || true
+      exit 1
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+
+  if [ -z "$wl_sock" ]; then
+    echo "Timed out waiting for Wayland socket in $XDG_RUNTIME_DIR. Log:" >&2
+    cat /tmp/noaqua-wayland.log >&2 || true
+    exit 1
+  fi
+
+  export WAYLAND_DISPLAY="$wl_sock"
+
+  case "$comp_cmd" in
+    *Hyprland*|*hyprland*)
+      if command -v hyprctl >/dev/null 2>&1; then
+        hyprctl output create headless >/dev/null 2>&1 || true
+        hyprctl keyword monitor "HEADLESS-1,${NOAQUA_GEOM}@60,0x0,1" >/dev/null 2>&1 || true
+      fi
+      ;;
+  esac
+
+  sess_name="$(echo "$comp_cmd" | awk '{print $1}')"
+  exec "$BRIDGE_BIN" --display "$WAYLAND_DISPLAY" --host "$NOAQUA_HOST" --port "$NOAQUA_PORT" --name "$sess_name"
 }
 
 parse_flags() {
@@ -183,7 +287,11 @@ shift
 
 case "$cmd" in
   install-deps)
-    install_deps
+    case "${1:-}" in
+      --wayland) install_deps wayland ;;
+      --hyprland) install_deps hyprland ;;
+      *) install_deps all ;;
+    esac
     ;;
   startx)
     parse_flags "$@"
@@ -217,6 +325,23 @@ case "$cmd" in
     parse_flags "$@"
     comp="$(echo "$REMAINING" | sed 's/^ *//')"
     start_wayland_session "$comp"
+    ;;
+  starthyprland)
+    parse_flags "$@"
+    h_args="$(echo "$REMAINING" | sed 's/^ *//')"
+    if command -v Hyprland >/dev/null 2>&1; then
+      h_bin="Hyprland"
+    elif command -v hyprland >/dev/null 2>&1; then
+      h_bin="hyprland"
+    else
+      echo "Hyprland not found. On Alpine run: noaqua install-deps --hyprland" >&2
+      exit 1
+    fi
+    if [ -n "$h_args" ]; then
+      start_wayland_session "$h_bin $h_args"
+    else
+      start_wayland_session "$h_bin"
+    fi
     ;;
   connect)
     parse_flags "$@"

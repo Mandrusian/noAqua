@@ -112,6 +112,8 @@ func printUsage() {
       noaqua demo [--host 127.0.0.1] [--port 7770]
       noaqua startx [wm] [--display :99] [--geom WxH] [--port 7770] [--ssh user@host] [--docker container]
       noaqua startzui [args...] [--display :99] [--geom WxH] [--port 7770] [--ssh user@host] [--docker container]
+      noaqua startwayland [compositor] [--geom WxH] [--port 7770] [--ssh user@host] [--docker container]
+      noaqua starthyprland [args...] [--geom WxH] [--port 7770] [--ssh user@host] [--docker container]
       noaqua start <cmd>
 
       noaqua apps list [--json]
@@ -349,6 +351,46 @@ func run() throws {
         }
         print("Streaming demo-wm to \(host):\(port) (Ctrl+C to stop)...")
         sem.wait()
+
+    case "startwayland", "starthyprland":
+        let port = Int(parseOption(rest, flag: "--port") ?? "7770") ?? Int(kNoAquaDefaultPort)
+        let sshTarget = parseOption(rest, flag: "--ssh")
+        let dockerTarget = parseOption(rest, flag: "--docker")
+        let geom = parseOption(rest, flag: "--geom") ?? "1280x800"
+
+        try ensureAppRunning()
+        _ = try sendRPC(method: "listen.start", params: ["port": .int(port)])
+
+        let pos = positionalArgs(rest, valueFlags: ["--port", "--ssh", "--docker", "--geom"], boolFlags: ["--json"])
+        let argsStr = pos.joined(separator: " ")
+        var remoteCmd = "noaqua \(cmd)"
+        if !argsStr.isEmpty { remoteCmd += " \(argsStr)" }
+        remoteCmd += " --host 127.0.0.1 --port \(port) --geom \(geom)"
+
+        if let sshTarget {
+            let innerCmd = dockerTarget.map { "docker exec -it \($0) \(remoteCmd)" } ?? remoteCmd
+            let code = try runInteractiveProcess("/usr/bin/ssh", ["-t", "-R", "\(port):127.0.0.1:\(port)", sshTarget, innerCmd])
+            exit(code)
+        } else if let dockerTarget {
+            var localDockerCmd = "noaqua \(cmd)"
+            if !argsStr.isEmpty { localDockerCmd += " \(argsStr)" }
+            localDockerCmd += " --host host.docker.internal --port \(port) --geom \(geom)"
+            let code = try runInteractiveProcess("/usr/bin/env", ["docker", "exec", "-it", dockerTarget, "sh", "-lc", localDockerCmd])
+            exit(code)
+        }
+
+        print("""
+        noAqua.app is running and listening on port \(port) for Wayland/Hyprland streams.
+
+        From macOS via SSH or Docker:
+          noaqua \(cmd) --ssh user@host [--docker container]
+          noaqua \(cmd) --docker <alpine-container>
+
+        Or inside an Alpine/Linux container:
+          curl -fsSL https://random.mandrusia.tech/install.sh | sh
+          noaqua install-deps --hyprland
+          noaqua \(cmd)\(argsStr.isEmpty ? "" : " \(argsStr)")
+        """)
 
     case "startx", "startzui", "start":
         let port = Int(parseOption(rest, flag: "--port") ?? "7770") ?? Int(kNoAquaDefaultPort)
