@@ -387,7 +387,7 @@ func run() throws {
           noaqua \(cmd) --docker <alpine-container>
 
         Or inside an Alpine/Linux container:
-          curl -fsSL https://random.mandrusia.tech/install.sh | sh
+          curl -fsSL https://random.mandrusia.com/install.sh | sh
           noaqua install-deps --hyprland
           noaqua \(cmd)\(argsStr.isEmpty ? "" : " \(argsStr)")
         """)

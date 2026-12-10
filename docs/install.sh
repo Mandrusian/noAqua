@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-BASE="${NOAQUA_BASE:-https://random.mandrusia.tech}"
+BASE="${NOAQUA_BASE:-https://random.mandrusia.com}"
 
 fetch() {
   url="$1"

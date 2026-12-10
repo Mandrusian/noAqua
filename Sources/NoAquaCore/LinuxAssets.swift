@@ -8,7 +8,7 @@ set -eu
 HOST="${NOAQUA_HOST:-host.docker.internal}"
 PORT="${NOAQUA_PORT:-7770}"
 BASE="http://${HOST}:${PORT}"
-PUBLIC_BASE="${NOAQUA_BASE:-https://random.mandrusia.tech}"
+PUBLIC_BASE="${NOAQUA_BASE:-https://random.mandrusia.com}"
 
 fetch() {
   url="$1"
@@ -70,7 +70,7 @@ NOAQUA_HOST="${NOAQUA_HOST:-host.docker.internal}"
 NOAQUA_PORT="${NOAQUA_PORT:-7770}"
 NOAQUA_GEOM="${NOAQUA_GEOM:-1280x800}"
 NOAQUA_DISPLAY="${NOAQUA_DISPLAY:-:99}"
-NOAQUA_BASE="${NOAQUA_BASE:-https://random.mandrusia.tech}"
+NOAQUA_BASE="${NOAQUA_BASE:-https://random.mandrusia.com}"
 
 usage() {
   cat <<'EOF'

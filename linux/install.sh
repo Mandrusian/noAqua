@@ -4,7 +4,7 @@ set -eu
 HOST="${NOAQUA_HOST:-host.docker.internal}"
 PORT="${NOAQUA_PORT:-7770}"
 BASE="http://${HOST}:${PORT}"
-PUBLIC_BASE="${NOAQUA_BASE:-https://random.mandrusia.tech}"
+PUBLIC_BASE="${NOAQUA_BASE:-https://random.mandrusia.com}"
 
 fetch() {
   url="$1"
